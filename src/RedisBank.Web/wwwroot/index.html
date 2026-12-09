@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Redis Bank</title>
+  <link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◆</span>
+    <div>
+      <h1>Redis Bank</h1>
+      <p>Bankacılık senaryolarıyla Redis: aynı işlem, Redis'li ve Redis'siz</p>
+    </div>
+  </div>
+  <div class="status">
+    <span id="redis-status" class="chip">Redis kontrol ediliyor…</span>
+    <span id="db-status" class="chip">SQLite</span>
+    <button id="reset-all" class="ghost">Demoyu sıfırla</button>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" class="tab active" data-tab="cache">1 · Hesap özeti <small>Önbellek</small></button>
+  <button role="tab" class="tab" data-tab="idem">2 · Çift ödeme <small>Idempotency</small></button>
+  <button role="tab" class="tab" data-tab="lock">3 · Eşzamanlı çekim <small>Dağıtık kilit</small></button>
+  <button role="tab" class="tab" data-tab="otp">4 · OTP saldırısı <small>Hız sınırı</small></button>
+</nav>
+
+<main>
+  <!-- ============================================================= -->
+  <!-- SENARYO 1: ÖNBELLEK                                            -->
+  <!-- ============================================================= -->
+  <section id="tab-cache" class="panel active">
+    <div class="intro">
+      <div>
+        <h2>Maaş günü sabahı herkes hesap özetine bakıyor</h2>
+        <p>Hesap özeti ekranı her açılışta 50.000 hareketin üzerinden aylık gelir/gider, kategori
+          dağılımı ve son işlemleri hesaplar. Redis'siz akışta <b>her istek</b> veritabanına gider.
+          Redis'li akışta sonuç 60 sn önbellekte tutulur, veritabanına yalnızca ilk istek gider.</p>
+      </div>
+      <div class="commands">
+        <h3>Kullanılan Redis komutları</h3>
+        <code>GET bank:hesap-ozeti:{hesap}</code>
+        <code>SET bank:hesap-ozeti:{hesap} {json} EX 60</code>
+        <code>DEL bank:hesap-ozeti:{hesap}</code>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <label>Hesap <select id="cache-account"></select></label>
+      <button id="cache-deposit" class="ghost">+100 TL yatır (önbelleği geçersiz kıl)</button>
+    </div>
+
+    <div class="compare">
+      <article class="side without">
+        <header><span class="badge off">Redis'siz</span><button data-cache-run="false">Hesap özetini getir</button></header>
+        <div class="metric"><span class="value" id="cache-ms-false">—</span><span class="label">yanıt süresi</span></div>
+        <div class="source" id="cache-source-false"></div>
+        <ol class="trace" id="cache-trace-false"></ol>
+      </article>
+      <article class="side with">
+        <header><span class="badge on">Redis'li</span><button data-cache-run="true">Hesap özetini getir</button></header>
+        <div class="metric"><span class="value" id="cache-ms-true">—</span><span class="label">yanıt süresi</span></div>
+        <div class="source" id="cache-source-true"></div>
+        <ol class="trace" id="cache-trace-true"></ol>
+      </article>
+    </div>
+
+    <div class="card" id="cache-summary" hidden></div>
+
+    <div class="card">
+      <h3>Yük testi: aynı anda çok sayıda müşteri</h3>
+      <p class="muted">Sunucu, 20 hesaba rastgele dağılmış istekleri paralel çalıştırır. Redis'li testte önbellek
+        boş başlar (soğuk önbellek). Veritabanında yapay gecikme yoktur, süreler gerçek sorgu maliyetidir.</p>
+      <div class="toolbar">
+        <label>İstek sayısı <input id="bench-requests" type="number" value="1000" min="10" max="5000"></label>
+        <label>Eşzamanlılık <input id="bench-parallel" type="number" value="16" min="1" max="64"></label>
+        <button id="bench-run">Yük testini başlat</button>
+      </div>
+      <div id="bench-result" class="bench"></div>
+    </div>
+  </section>
+
+  <!-- ============================================================= -->
+  <!-- SENARYO 2: IDEMPOTENCY                                         -->
+  <!-- ============================================================= -->
+  <section id="tab-idem" class="panel">
+    <div class="intro">
+      <div>
+        <h2>"Gönder"e bir kez basıldı, para beş kez çekildi</h2>
+        <p>Ayşe 250 TL'lik elektrik faturasını ödüyor. Ağ yavaş olduğu için mobil uygulama cevap
+          alamıyor ve isteği <b>aynı Idempotency-Key ile</b> 150 ms arayla 5 kez tekrar gönderiyor.
+          Sunucu bu isteklerin aynı ödeme olduğunu anlayabiliyor mu?</p>
+      </div>
+      <div class="commands">
+        <h3>Kullanılan Redis komutları</h3>
+        <code>SET bank:idem:{key} PROCESSING NX EX 86400</code>
+        <code>GET bank:idem:{key}</code>
+        <code>SET bank:idem:{key} {dekont} XX EX 86400</code>
+      </div>
+    </div>
+
+    <div class="compare">
+      <article class="side without">
+        <header><span class="badge off">Redis'siz</span><button data-idem-run="false">Faturayı öde (5 tekrar)</button></header>
+        <div class="outcome" id="idem-outcome-false"></div>
+        <ul class="attempts" id="idem-attempts-false"></ul>
+        <ol class="trace" id="idem-trace-false"></ol>
+      </article>
+      <article class="side with">
+        <header><span class="badge on">Redis'li</span><button data-idem-run="true">Faturayı öde (5 tekrar)</button></header>
+        <div class="outcome" id="idem-outcome-true"></div>
+        <ul class="attempts" id="idem-attempts-true"></ul>
+        <ol class="trace" id="idem-trace-true"></ol>
+      </article>
+    </div>
+  </section>
+
+  <!-- ============================================================= -->
+  <!-- SENARYO 3: DAĞITIK KİLİT                                       -->
+  <!-- ============================================================= -->
+  <section id="tab-lock" class="panel">
+    <div class="intro">
+      <div>
+        <h2>1.000 TL'lik hesaptan aynı anda 10 × 300 TL çekim</h2>
+        <p>Mehmet'in kartı kopyalanmış. 10 farklı POS cihazından aynı saniye içinde 300'er TL
+          çekim isteği geliyor. Her istek bakiyeyi okuyor, fraud kontrolü yapıyor (50 ms) ve yeni bakiyeyi
+          yazıyor. En fazla 3 çekimin onaylanması gerekir.</p>
+      </div>
+      <div class="commands">
+        <h3>Kullanılan Redis komutları</h3>
+        <code>SET bank:kilit:hesap:{id} {token} NX PX 5000</code>
+        <code>EVAL "if GET==token then DEL" 1 {anahtar} {token}</code>
+      </div>
+    </div>
+
+    <div class="compare">
+      <article class="side without">
+        <header><span class="badge off">Redis'siz</span><button data-lock-run="false">10 çekimi başlat</button></header>
+        <div class="outcome" id="lock-outcome-false"></div>
+        <div class="terminals" id="lock-terminals-false"></div>
+        <ol class="trace" id="lock-trace-false"></ol>
+      </article>
+      <article class="side with">
+        <header><span class="badge on">Redis'li</span><button data-lock-run="true">10 çekimi başlat</button></header>
+        <div class="outcome" id="lock-outcome-true"></div>
+        <div class="terminals" id="lock-terminals-true"></div>
+        <ol class="trace" id="lock-trace-true"></ol>
+      </article>
+    </div>
+  </section>
+
+  <!-- ============================================================= -->
+  <!-- SENARYO 4: OTP + HIZ SINIRI                                    -->
+  <!-- ============================================================= -->
+  <section id="tab-otp" class="panel">
+    <div class="intro">
+      <div>
+        <h2>Bot, SMS kodunu tahmin etmeye çalışıyor</h2>
+        <p>Girişte 4 haneli bir SMS kodu gönderiliyor. Saldırgan 0000'dan 9999'a kadar tüm kodları
+          deniyor. Redis'li akışta kod 180 sn sonra kendiliğinden silinir ve 5 hatalı denemeden sonra
+          telefon numarası 15 dakika kilitlenir.</p>
+      </div>
+      <div class="commands">
+        <h3>Kullanılan Redis komutları</h3>
+        <code>SET bank:otp:kod:{tel} 4821 EX 180</code>
+        <code>INCR bank:otp:deneme:{tel}</code>
+        <code>EXPIRE bank:otp:deneme:{tel} 900</code>
+        <code>TTL bank:otp:deneme:{tel}</code>
+      </div>
+    </div>
+
+    <div class="otp-layout">
+      <div class="phone">
+        <div class="phone-screen">
+          <div class="sms" id="otp-sms">Henüz SMS yok</div>
+          <div class="otp-ttl" id="otp-ttl"></div>
+          <input id="otp-input" maxlength="4" inputmode="numeric" placeholder="••••" autocomplete="one-time-code">
+          <button id="otp-verify">Doğrula</button>
+          <div class="otp-msg" id="otp-msg"></div>
+          <div class="otp-attempts" id="otp-attempts"></div>
+        </div>
+        <button id="otp-send" class="ghost">Kod gönder (Redis'li)</button>
+      </div>
+
+      <div class="compare grow">
+        <article class="side without">
+          <header><span class="badge off">Redis'siz</span><button data-otp-attack="false">Saldırıyı başlat</button></header>
+          <div class="outcome" id="otp-outcome-false"></div>
+          <ol class="trace" id="otp-trace-false"></ol>
+        </article>
+        <article class="side with">
+          <header><span class="badge on">Redis'li</span><button data-otp-attack="true">Saldırıyı başlat</button></header>
+          <div class="outcome" id="otp-outcome-true"></div>
+          <ol class="trace" id="otp-trace-true"></ol>
+        </article>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Veritabanı: SQLite, paranın asıl kaydı. Redis: hız, koordinasyon ve geçici durum.
+  Kaynak kod ve Türkçe dokümantasyon için <code>docs/</code> klasörüne bakın.
+</footer>
+
+<script src="js/app.js"></script>
+</body>
+</html>

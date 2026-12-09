@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RedisBank.Web/RedisBank.Web.csproj" />
+  </Folder>
+</Solution>

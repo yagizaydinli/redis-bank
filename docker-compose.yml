@@ -1,0 +1,54 @@
+# Redis Bank — tüm ortamı tek komutla ayağa kaldırır:
+#
+#   docker compose up -d --build
+#
+# Ardından:
+#   http://localhost:5080  → karşılaştırma panosu (uygulama)
+#   http://localhost:5540  → RedisInsight (Redis'in içini görsel olarak incelemek için)
+#
+# Uygulamayı Visual Studio / `dotnet run` ile kendiniz çalıştırmak isterseniz yalnızca Redis'i başlatın:
+#   docker compose up -d redis redisinsight
+
+services:
+  redis:
+    image: redis:8
+    container_name: redis-bank-redis
+    ports:
+      - "6379:6379"
+    # --appendonly yes: Redis her yazma komutunu diske de kaydeder (AOF).
+    # Böylece konteyner yeniden başlasa bile veriler kaybolmaz. Ayrıntı: docs/00-redis-nedir.md
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redisinsight:
+    image: redis/redisinsight:latest
+    container_name: redis-bank-insight
+    ports:
+      - "5540:5540"
+    depends_on:
+      - redis
+
+  app:
+    build: .
+    container_name: redis-bank-app
+    ports:
+      - "5080:8080"
+    environment:
+      # Konteyner ağında Redis'e "redis" servis adıyla ulaşılır, localhost ile değil.
+      ConnectionStrings__Redis: "redis:6379"
+      Sqlite__Path: "/data/bank.db"
+    volumes:
+      - app-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  redis-data:
+  app-data:
